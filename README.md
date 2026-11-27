@@ -62,10 +62,6 @@ Main Interface
 
 
 
-<img width="1275" height="729" alt="image" src="https://github.com/user-attachments/assets/7be25210-e4c0-4844-ac4e-cf61d6d96c42" />
-Chat History
-
-
 ⚙️ How to Run Locally
 1️⃣ Clone the repository
 git clone https://github.com/guptachakshu12/RAG-Based-Document-QA-ChatBot
