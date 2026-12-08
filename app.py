@@ -1,9 +1,10 @@
-import os
+
 import time
 import streamlit as st
 
 from load_documents import (
     load_documents,
+    save_original_document,
     retrieve_relevant_documents,
 )
 
@@ -19,6 +20,7 @@ from chat_history import (
     save_chat,
     show_chat,
     export_chat,
+    load_chat_history,
 )
 
 
@@ -75,42 +77,42 @@ st.markdown(
     }
 
     .stTextInput input {
-    background-color: #1e1e1e !important;
-    color: #ffffff !important;
-    border-radius: 12px;
-    padding: 12px;
-    font-size: 16px;
-    border: 1px solid #444;
-}
+        background-color: #1e1e1e !important;
+        color: #ffffff !important;
+        border-radius: 12px;
+        padding: 12px;
+        font-size: 16px;
+        border: 1px solid #444;
+    }
 
-/* Chat input */
+    /* Chat input */
 
-[data-testid="stChatInput"] {
-    background: transparent !important;
-    border: none !important;
-    padding: 0 !important;
-}
+    [data-testid="stChatInput"] {
+        background: transparent !important;
+        border: none !important;
+        padding: 0 !important;
+    }
 
-[data-testid="stChatInput"] > div {
-    background-color: #1e1e1e !important;
-    border: 1px solid #444 !important;
-    border-radius: 14px !important;
-}
+    [data-testid="stChatInput"] > div {
+        background-color: #1e1e1e !important;
+        border: 1px solid #444 !important;
+        border-radius: 14px !important;
+    }
 
-[data-testid="stChatInput"] textarea {
-    background-color: transparent !important;
-    color: #ffffff !important;
-    font-size: 16px !important;
-}
+    [data-testid="stChatInput"] textarea {
+        background-color: transparent !important;
+        color: #ffffff !important;
+        font-size: 16px !important;
+    }
 
-[data-testid="stChatInput"] textarea::placeholder {
-    color: #999999 !important;
-    opacity: 1 !important;
-}
+    [data-testid="stChatInput"] textarea::placeholder {
+        color: #999999 !important;
+        opacity: 1 !important;
+    }
 
-[data-testid="stChatInput"] textarea:focus {
-    color: #ffffff !important;
-}
+    [data-testid="stChatInput"] textarea:focus {
+        color: #ffffff !important;
+    }
 
     .stButton button {
         background: linear-gradient(
@@ -166,7 +168,7 @@ def initialize_session_state():
         st.session_state.doc_list = []
 
     if "chat_history" not in st.session_state:
-        st.session_state.chat_history = []
+        load_chat_history()
 
     if "processed_files" not in st.session_state:
         st.session_state.processed_files = set()
@@ -230,34 +232,47 @@ def main():
 
                 filename = uploaded_file.name
 
-                temp_path = os.path.join(
-                    "temp",
-                    filename
-                )
+                # Read uploaded file directly into memory
+                file_bytes = uploaded_file.getvalue()
 
+                try:
 
-                with open(temp_path, "wb") as f:
-                    f.write(uploaded_file.getbuffer())
+                    # Extract document text and store chunks
+                    # and embeddings in MongoDB
+                    load_documents(
+                        file_bytes=file_bytes,
+                        document_name=filename,
+                    )
 
+                    # Store original uploaded file in MongoDB GridFS
+                    save_original_document(
+                        file_bytes,
+                        filename,
+                    )
 
-                # Load document
-                load_documents(temp_path, filename)
+                    # Mark as successfully processed
+                    st.session_state.processed_files.add(
+                        filename
+                    )
 
+                    # Make sure it isn't marked removed
+                    st.session_state.removed_files.discard(
+                        filename
+                    )
 
-                # Mark as processed
-                st.session_state.processed_files.add(
-                    filename
-                )
+                    st.sidebar.success(
+                        f"{filename} uploaded successfully!"
+                    )
 
+                except Exception as e:
 
-                # Make sure it isn't marked removed
-                st.session_state.removed_files.discard(
-                    filename
-                )
+                    st.sidebar.error(
+                        f"Failed to process {filename}: {str(e)}"
+                    )
 
 
             st.sidebar.success(
-                f"{len(new_files)} new file(s) processed and stored in MongoDB Atlas!"
+                f"{len(new_files)} file(s) processed."
             )
 
 
@@ -276,20 +291,21 @@ def main():
 
             ext = doc.split(".")[-1].upper()
 
-            st.sidebar.write(
-                f"📄 {doc} ({ext})"
-            )
-
+            
+            # Display filename separately
+            st.sidebar.write(f"📄 {doc}")
+            st.sidebar.caption(f"{ext} document")
 
             remove_key = f"remove_{i}_{doc}"
 
-
             if st.sidebar.button(
-                f"❌ Remove {doc}",
+                "🗑️ Remove",
                 key=remove_key,
+                use_container_width=True,
             ):
 
-                # Remove from document list
+
+                # Remove original file and chunks from MongoDB
                 remove_document(doc)
 
                 # Mark it as removed so uploader
@@ -337,88 +353,86 @@ def main():
 
     st.header("Chat 💬")
 
+    # Display existing conversation first
+    chat_display = st.container()
+
+    with chat_display:
+        for chat in st.session_state.history:
+
+            if "user" in chat:
+                st.markdown(
+                    f"""
+                    <div class="chat-container chat-user">
+                        <strong>You:</strong>
+                        {chat["user"]}
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+
+            elif "bot" in chat:
+                st.markdown(
+                    f"""
+                    <div class="chat-container chat-bot">
+                        <strong>Chatbot:</strong>
+                        {chat["bot"]}
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+
     user_query = st.chat_input(
         "Ask something about your documents..."
     )
 
-
     if user_query:
 
-        st.session_state.history.append(
-            {
-                "user": user_query
-            }
-        )
-
-
-        with st.spinner("Chatbot is typing..."):
-
-            time.sleep(0.5)
-
-            retrieved_docs = retrieve_relevant_documents(
-                user_query
+        # Show the user's question immediately
+        with chat_display:
+            st.markdown(
+                f"""
+                <div class="chat-container chat-user">
+                    <strong>You:</strong>
+                    {user_query}
+                </div>
+                """,
+                unsafe_allow_html=True,
             )
 
+            # Show typing indicator below the question
+            with st.spinner("Chatbot is typing..."):
 
-            bot_response = generate_response(
-                user_query,
-                retrieved_docs,
-                st.session_state.history,
-            )
+                retrieved_docs = retrieve_relevant_documents(
+                    user_query
+                )
 
+                bot_response = generate_response(
+                    user_query,
+                    retrieved_docs,
+                    st.session_state.history + [
+                        {"user": user_query}
+                    ],
+                )
 
+        # Save both messages
         st.session_state.history.append(
-            {
-                "bot": bot_response
-            }
+            {"user": user_query}
         )
 
+        st.session_state.history.append(
+            {"bot": bot_response}
+        )
 
         save_chat(
             user_query,
             bot_response
         )
 
-
-    # ========================================================
-    # DISPLAY CHAT
-    # ========================================================
-
-    for chat in st.session_state.history:
-
-        if "user" in chat:
-
-            st.markdown(
-                f"""
-                <div class="chat-container chat-user">
-                    <strong>You:</strong>
-                    {chat["user"]}
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
+        # Rerun to display the completed conversation
+        st.rerun()
 
 
-        elif "bot" in chat:
 
-            st.markdown(
-                f"""
-                <div class="chat-container chat-bot">
-                    <strong>Chatbot:</strong>
-                    {chat["bot"]}
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-
-
-    # ========================================================
-    # CHAT HISTORY
-    # ========================================================
-
-    st.sidebar.subheader("🗂 Chat History")
-
-    show_chat()
 
 
     # ========================================================
@@ -468,11 +482,6 @@ def main():
             mime="text/plain",
         )
 
-
-    # ========================================================
-    # CLEAR CHAT
-    # ========================================================
-
     st.divider()
 
     if st.button("🗑️ Clear Chat"):
@@ -482,13 +491,6 @@ def main():
         st.rerun()
 
 
-# ============================================================
-# RUN
-# ============================================================
-
 if __name__ == "__main__":
-
-    if not os.path.exists("temp"):
-        os.makedirs("temp")
 
     main()
