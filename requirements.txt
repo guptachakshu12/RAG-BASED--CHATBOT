@@ -5,6 +5,6 @@ pdfplumber
 python-docx
 openpyxl
 sentence-transformers
-faiss-cpu
+pymongo
 python-dotenv
 google-generativeai

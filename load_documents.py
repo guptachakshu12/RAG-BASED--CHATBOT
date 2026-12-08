@@ -1,26 +1,35 @@
 import os
-import pdfplumber
+from functools import lru_cache
+
 import docx
 import pandas as pd
+import pdfplumber
+from pymongo import MongoClient
 from sentence_transformers import SentenceTransformer
-import faiss
-import numpy as np
 
-# Initialize model
-model = SentenceTransformer('all-MiniLM-L6-v2')
 
-# Initialize FAISS index
-dimension = 384  # embedding size of all-MiniLM-L6-v2
-index = faiss.IndexFlatL2(dimension)
+model = SentenceTransformer("all-MiniLM-L6-v2")
 
-# Store documents (will now hold chunks)
-documents = []
 
-# ----------------- File Loaders -----------------
+@lru_cache(maxsize=1)
+def _get_mongo_client(uri):
+    return MongoClient(uri, serverSelectionTimeoutMS=5000)
+
+
+def get_document_collection():
+    uri = os.getenv("MONGODB_URI")
+    if not uri:
+        raise RuntimeError("MONGODB_URI is not set in the environment.")
+
+    database_name = os.getenv("MONGODB_DATABASE", "rag_db")
+    collection_name = os.getenv("MONGODB_COLLECTION", "document_chunks")
+    return _get_mongo_client(uri)[database_name][collection_name]
+
 
 def load_txt(file_path):
-    with open(file_path, 'r', encoding='utf-8') as f:
-        return [line.strip() for line in f.readlines() if line.strip()]
+    with open(file_path, "r", encoding="utf-8") as file:
+        return [line.strip() for line in file.readlines() if line.strip()]
+
 
 def load_pdf(file_path):
     pdf_text = []
@@ -31,21 +40,32 @@ def load_pdf(file_path):
                 pdf_text.append(text.strip())
     return pdf_text
 
+
 def load_docx(file_path):
-    doc = docx.Document(file_path)
-    return [para.text.strip() for para in doc.paragraphs if para.text.strip()]
+    document = docx.Document(file_path)
+    return [
+        paragraph.text.strip()
+        for paragraph in document.paragraphs
+        if paragraph.text.strip()
+    ]
+
 
 def load_xlsx(file_path):
     excel_text = []
-    df = pd.read_excel(file_path)
-    for col in df.columns:
-        excel_text.extend([str(cell).strip() for cell in df[col] if pd.notnull(cell)])
+    dataframe = pd.read_excel(file_path)
+    for column in dataframe.columns:
+        excel_text.extend(
+            str(cell).strip()
+            for cell in dataframe[column]
+            if pd.notnull(cell)
+        )
     return excel_text
 
-# ----------------- Chunking -----------------
 
 def chunk_text(text, chunk_size=300, overlap=50):
-    """Split text into overlapping chunks for better embeddings."""
+    if chunk_size <= 0 or overlap < 0 or overlap >= chunk_size:
+        raise ValueError("overlap must be non-negative and smaller than chunk_size.")
+
     chunks = []
     start = 0
     while start < len(text):
@@ -54,49 +74,72 @@ def chunk_text(text, chunk_size=300, overlap=50):
         start += chunk_size - overlap
     return chunks
 
-# ----------------- Main Document Loader -----------------
 
-def load_documents(file_path):
-    global documents
-    ext = os.path.splitext(file_path)[-1].lower()
-    if ext == ".txt":
-        raw_doc = load_txt(file_path)
-    elif ext == ".pdf":
-        raw_doc = load_pdf(file_path)
-    elif ext == ".docx":
-        raw_doc = load_docx(file_path)
-    elif ext == ".xlsx":
-        raw_doc = load_xlsx(file_path)
-    else:
-        print(f"Unsupported file type: {ext}")
-        return
+def load_documents(file_path, document_name=None):
+    extension = os.path.splitext(file_path)[-1].lower()
+    loaders = {
+        ".txt": load_txt,
+        ".pdf": load_pdf,
+        ".docx": load_docx,
+        ".xlsx": load_xlsx,
+    }
 
-    # Join lines/pages into a single string for chunking
-    full_text = " ".join(raw_doc)
+    loader = loaders.get(extension)
+    if loader is None:
+        raise ValueError(f"Unsupported file type: {extension}")
+
+    raw_document = loader(file_path)
+    full_text = " ".join(raw_document)
     chunks = chunk_text(full_text)
-    documents.extend(chunks)
+    if not chunks:
+        raise ValueError(f"No readable text found in {document_name or file_path}.")
 
-# ----------------- FAISS Indexing -----------------
+    embeddings = model.encode(chunks)
+    filename = document_name or os.path.basename(file_path)
+    records = [
+        {
+            "filename": filename,
+            "chunk_index": chunk_index,
+            "text": chunk,
+            "embedding": embedding.tolist(),
+        }
+        for chunk_index, (chunk, embedding) in enumerate(zip(chunks, embeddings))
+    ]
 
-def add_documents_to_index():
-    global documents, index
-    if not documents:
-        print("No documents loaded to index.")
-        return
-    embeddings = model.encode(documents)
-    index.add(np.array(embeddings, dtype=np.float32))
-    print(f"Indexed {len(documents)} document chunks.")
+    collection = get_document_collection()
+    collection.delete_many({"filename": filename})
+    collection.insert_many(records)
+    return len(records)
 
-# ----------------- Retrieval -----------------
+
+def delete_document_chunks(filename):
+    get_document_collection().delete_many({"filename": filename})
+
+
+def list_document_names():
+    return get_document_collection().distinct("filename")
+
 
 def retrieve_relevant_documents(query, top_k=5):
-    global documents, index, model
-    if not documents:
-        print("No documents loaded.")
-        return []
+    if top_k <= 0:
+        raise ValueError("top_k must be greater than zero.")
 
-    query_embedding = model.encode([query])
-    distances, indices = index.search(np.array(query_embedding, dtype=np.float32), top_k)
-    valid_indices = [i for i in indices[0] if 0 <= i < len(documents)]
-    retrieved_docs = [documents[i] for i in valid_indices]
-    return retrieved_docs
+    query_embedding = model.encode([query])[0].tolist()
+    collection = get_document_collection()
+    results = collection.aggregate(
+        [
+            {
+                "$vectorSearch": {
+                    "index": os.getenv(
+                        "MONGODB_VECTOR_INDEX", "document_vector_index"
+                    ),
+                    "path": "embedding",
+                    "queryVector": query_embedding,
+                    "numCandidates": max(top_k * 10, 50),
+                    "limit": top_k,
+                }
+            },
+            {"$project": {"_id": 0, "text": 1}},
+        ]
+    )
+    return [result["text"] for result in results]

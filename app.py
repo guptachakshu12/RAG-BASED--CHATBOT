@@ -4,7 +4,6 @@ import streamlit as st
 
 from load_documents import (
     load_documents,
-    add_documents_to_index,
     retrieve_relevant_documents,
 )
 
@@ -12,7 +11,6 @@ from gemini import generate_response
 from utils import load_env
 
 from document_manager import (
-    add_document,
     list_documents,
     remove_document,
 )
@@ -243,11 +241,7 @@ def main():
 
 
                 # Load document
-                load_documents(temp_path)
-
-
-                # Add filename
-                add_document(filename)
+                load_documents(temp_path, filename)
 
 
                 # Mark as processed
@@ -262,12 +256,8 @@ def main():
                 )
 
 
-            # Build index
-            add_documents_to_index()
-
-
             st.sidebar.success(
-                f"{len(new_files)} new file(s) processed and indexed!"
+                f"{len(new_files)} new file(s) processed and stored in MongoDB Atlas!"
             )
 
 
