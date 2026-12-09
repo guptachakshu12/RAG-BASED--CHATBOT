@@ -24,6 +24,7 @@ from chat_history import (
     save_chat,
     export_chat,
     load_chat_history,
+    clear_chat_history,
 )
 
 
@@ -611,19 +612,27 @@ def main():
                 "No chat history to export."
             )
 
+
     # ========================================================
-    # CLEAR CURRENT SESSION CHAT
+    # CLEAR CHAT HISTORY
     # ========================================================
 
     st.divider()
 
     if st.button("🗑️ Clear Chat"):
 
-        st.session_state.history = []
+        try:
+            clear_chat_history()
 
-        st.session_state.chat_history = []
+            st.success("Chat history cleared successfully!")
 
-        st.rerun()
+            st.rerun()
+
+        except Exception as clear_error:
+
+            st.error(
+                f"Failed to clear chat history: {clear_error}"
+            )
 
 
 # ============================================================

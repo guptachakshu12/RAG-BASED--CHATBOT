@@ -159,3 +159,16 @@ def export_chat():
         )
 
     return "\n\n".join(exported_messages)
+
+
+# ============================================================
+# CLEAR CHAT HISTORY
+# ============================================================
+
+def clear_chat_history():
+
+    collection = get_chat_collection()
+    collection.delete_many({})
+
+    st.session_state.chat_history = []
+    st.session_state.history = []
