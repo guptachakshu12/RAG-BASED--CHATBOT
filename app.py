@@ -1,10 +1,14 @@
 
-import time
+import html
 import streamlit as st
 
 from load_documents import (
     load_documents,
     save_original_document,
+    delete_original_document,
+    delete_original_document_by_id,
+    delete_document_chunks_by_batch,
+    commit_document_batch,
     retrieve_relevant_documents,
 )
 
@@ -18,7 +22,6 @@ from document_manager import (
 
 from chat_history import (
     save_chat,
-    show_chat,
     export_chat,
     load_chat_history,
 )
@@ -85,8 +88,6 @@ st.markdown(
         border: 1px solid #444;
     }
 
-    /* Chat input */
-
     [data-testid="stChatInput"] {
         background: transparent !important;
         border: none !important;
@@ -133,6 +134,8 @@ st.markdown(
         margin-bottom: 12px;
         box-shadow: 0px 3px 8px rgba(0,0,0,0.4);
         max-width: 80%;
+        overflow-wrap: anywhere;
+        white-space: pre-wrap;
     }
 
     .chat-user {
@@ -156,19 +159,66 @@ st.markdown(
 
 
 # ============================================================
+# SAFE CHAT MESSAGE RENDERING
+# ============================================================
+
+
+def render_chat_message(message, role):
+    """
+    Safely render user and bot messages as HTML.
+    Escape dynamic content to prevent HTML injection.
+    """
+
+    safe_message = html.escape(
+        str(message),
+        quote=True,
+    )
+
+    if role == "user":
+        css_class = "chat-user"
+        label = "You:"
+
+    elif role == "bot":
+        css_class = "chat-bot"
+        label = "Chatbot:"
+
+    else:
+        raise ValueError("Invalid chat message role.")
+
+    st.markdown(
+        f'<div class="chat-container {css_class}">'
+        f'<strong>{label}</strong> {safe_message}'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
+
+
+
+# ============================================================
 # SESSION STATE
 # ============================================================
 
 def initialize_session_state():
 
     if "history" not in st.session_state:
+
         st.session_state.history = []
+
+        # Load persisted MongoDB conversations.
+        persisted_chats = load_chat_history()
+
+        for chat in persisted_chats:
+
+            st.session_state.history.extend([
+                {"user": chat["query"]},
+                {"bot": chat["answer"]},
+            ])
+
+    if "chat_history" not in st.session_state:
+        st.session_state.chat_history = []
 
     if "doc_list" not in st.session_state:
         st.session_state.doc_list = []
-
-    if "chat_history" not in st.session_state:
-        load_chat_history()
 
     if "processed_files" not in st.session_state:
         st.session_state.processed_files = set()
@@ -190,12 +240,11 @@ def main():
 
     st.title("RAG Based Document Q&A ChatBot 🤖")
 
-
     # ========================================================
     # SIDEBAR - UPLOAD
     # ========================================================
 
-    st.sidebar.header("Upload Documents 📄")
+    st.sidebar.header("Upload Documents 📂")
 
     uploaded_files = st.sidebar.file_uploader(
         "Upload .txt, .pdf, .docx, .xlsx files",
@@ -203,7 +252,6 @@ def main():
         accept_multiple_files=True,
         key=f"document_uploader_{st.session_state.uploader_key}",
     )
-
 
     # ========================================================
     # PROCESS NEW FILES
@@ -217,64 +265,151 @@ def main():
 
             filename = uploaded_file.name
 
-            # Don't process files that were already processed
-            # Don't immediately re-add a file that was removed
             if (
                 filename not in st.session_state.processed_files
                 and filename not in st.session_state.removed_files
             ):
                 new_files.append(uploaded_file)
 
-
         if new_files:
+
+            successful_uploads = 0
+            failed_uploads = 0
 
             for uploaded_file in new_files:
 
                 filename = uploaded_file.name
-
-                # Read uploaded file directly into memory
                 file_bytes = uploaded_file.getvalue()
+
+                batch_info = None
+                original_file_id = None
 
                 try:
 
-                    # Extract document text and store chunks
-                    # and embeddings in MongoDB
-                    load_documents(
+                    # Step 1: Extract, embed and insert new chunks.
+                    batch_info = load_documents(
                         file_bytes=file_bytes,
                         document_name=filename,
                     )
 
-                    # Store original uploaded file in MongoDB GridFS
-                    save_original_document(
+                    # Step 2: Save original document in GridFS.
+                    original_file_id = save_original_document(
                         file_bytes,
                         filename,
+                        replace_existing=False,
                     )
 
-                    # Mark as successfully processed
-                    st.session_state.processed_files.add(
-                        filename
+                    # Step 3: Commit new chunk batch.
+                    commit_document_batch(
+                        filename,
+                        batch_info["batch_id"],
                     )
 
-                    # Make sure it isn't marked removed
-                    st.session_state.removed_files.discard(
-                        filename
+                except Exception as upload_error:
+
+                    rollback_errors = []
+
+                    rollback_batch_id = (
+                        batch_info.get("batch_id")
+                        if batch_info
+                        else getattr(
+                            upload_error,
+                            "batch_id",
+                            None,
+                        )
                     )
+
+                    # Roll back newly inserted chunks.
+                    if rollback_batch_id:
+
+                        try:
+                            delete_document_chunks_by_batch(
+                                rollback_batch_id
+                            )
+
+                        except Exception as rollback_error:
+
+                            rollback_errors.append(
+                                f"Chunk rollback failed: {rollback_error}"
+                            )
+
+                    # Roll back newly uploaded original.
+                    if original_file_id is not None:
+
+                        try:
+                            delete_original_document_by_id(
+                                original_file_id
+                            )
+
+                        except Exception as rollback_error:
+
+                            rollback_errors.append(
+                                f"Original-file rollback failed: {rollback_error}"
+                            )
+
+                    failed_uploads += 1
+
+                    error_message = (
+                        f"Failed to process {filename}: {upload_error}"
+                    )
+
+                    if rollback_errors:
+
+                        error_message += (
+                            " | " + " | ".join(rollback_errors)
+                        )
+
+                    st.sidebar.error(error_message)
+
+                    continue
+
+                # Step 4: Remove older GridFS originals only
+                # after the new upload and chunk commit succeed.
+                cleanup_warning = None
+
+                try:
+
+                    delete_original_document(
+                        filename,
+                        exclude_file_id=original_file_id,
+                    )
+
+                except Exception as cleanup_error:
+
+                    cleanup_warning = str(cleanup_error)
+
+                # Mark upload as successfully processed.
+                st.session_state.processed_files.add(filename)
+
+                st.session_state.removed_files.discard(filename)
+
+                successful_uploads += 1
+
+                if cleanup_warning:
+
+                    st.sidebar.warning(
+                        f"{filename} uploaded successfully, but cleanup "
+                        f"of an older original file failed: {cleanup_warning}"
+                    )
+
+                else:
 
                     st.sidebar.success(
                         f"{filename} uploaded successfully!"
                     )
 
-                except Exception as e:
+            # Upload summary.
+            if successful_uploads:
 
-                    st.sidebar.error(
-                        f"Failed to process {filename}: {str(e)}"
-                    )
+                st.sidebar.success(
+                    f"{successful_uploads} file(s) uploaded successfully."
+                )
 
+            if failed_uploads:
 
-            st.sidebar.success(
-                f"{len(new_files)} file(s) processed."
-            )
-
+                st.sidebar.error(
+                    f"{failed_uploads} file(s) failed to upload."
+                )
 
     # ========================================================
     # DOCUMENT MANAGER
@@ -284,16 +419,14 @@ def main():
 
     current_documents = list_documents()
 
-
     if current_documents:
 
         for i, doc in enumerate(current_documents):
 
             ext = doc.split(".")[-1].upper()
 
-            
-            # Display filename separately
             st.sidebar.write(f"📄 {doc}")
+
             st.sidebar.caption(f"{ext} document")
 
             remove_key = f"remove_{i}_{doc}"
@@ -304,23 +437,30 @@ def main():
                 use_container_width=True,
             ):
 
+                try:
 
-                # Remove original file and chunks from MongoDB
-                remove_document(doc)
+                    deletion_result = remove_document(doc)
 
-                # Mark it as removed so uploader
-                # doesn't immediately add it again
-                st.session_state.removed_files.add(doc)
+                    st.session_state.removed_files.add(doc)
 
-                # Remove from processed files
-                st.session_state.processed_files.discard(doc)
+                    st.session_state.processed_files.discard(doc)
 
-                # Reset uploader
-                st.session_state.uploader_key += 1
+                    st.session_state.uploader_key += 1
 
-                # Rerun app
-                st.rerun()
+                    st.sidebar.success(
+                        f"{doc} removed successfully. "
+                        f"{deletion_result['deleted_chunks']} chunk(s) "
+                        f"and {deletion_result['deleted_originals']} "
+                        f"original file(s) deleted."
+                    )
 
+                    st.rerun()
+
+                except Exception as deletion_error:
+
+                    st.sidebar.error(
+                        f"Failed to remove {doc}: {deletion_error}"
+                    )
 
     else:
 
@@ -328,16 +468,13 @@ def main():
             "No documents uploaded yet."
         )
 
-
     # ========================================================
     # EXPORT DOCUMENT LIST
     # ========================================================
 
-    if st.sidebar.button("📤 Export Document List"):
+    if st.sidebar.button("📑 Export Document List"):
 
-        doc_list = "\n".join(
-            list_documents()
-        )
+        doc_list = "\n".join(list_documents())
 
         st.sidebar.download_button(
             "Download Docs",
@@ -346,40 +483,35 @@ def main():
             mime="text/plain",
         )
 
-
     # ========================================================
-    # CHAT
+    # CHAT DISPLAY
     # ========================================================
 
     st.header("Chat 💬")
 
-    # Display existing conversation first
     chat_display = st.container()
 
     with chat_display:
+
         for chat in st.session_state.history:
 
             if "user" in chat:
-                st.markdown(
-                    f"""
-                    <div class="chat-container chat-user">
-                        <strong>You:</strong>
-                        {chat["user"]}
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
+
+                render_chat_message(
+                    chat["user"],
+                    "user",
                 )
 
             elif "bot" in chat:
-                st.markdown(
-                    f"""
-                    <div class="chat-container chat-bot">
-                        <strong>Chatbot:</strong>
-                        {chat["bot"]}
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
+
+                render_chat_message(
+                    chat["bot"],
+                    "bot",
                 )
+
+    # ========================================================
+    # CHAT INPUT
+    # ========================================================
 
     user_query = st.chat_input(
         "Ask something about your documents..."
@@ -387,19 +519,13 @@ def main():
 
     if user_query:
 
-        # Show the user's question immediately
         with chat_display:
-            st.markdown(
-                f"""
-                <div class="chat-container chat-user">
-                    <strong>You:</strong>
-                    {user_query}
-                </div>
-                """,
-                unsafe_allow_html=True,
+
+            render_chat_message(
+                user_query,
+                "user",
             )
 
-            # Show typing indicator below the question
             with st.spinner("Chatbot is typing..."):
 
                 retrieved_docs = retrieve_relevant_documents(
@@ -414,73 +540,80 @@ def main():
                     ],
                 )
 
-        # Save both messages
-        st.session_state.history.append(
-            {"user": user_query}
-        )
-
-        st.session_state.history.append(
-            {"bot": bot_response}
-        )
-
+        # Save to MongoDB first.
+        # If saving fails, don't update visible history.
         save_chat(
             user_query,
-            bot_response
+            bot_response,
         )
 
-        # Rerun to display the completed conversation
+        # Update main chat after successful persistence.
+        st.session_state.history.extend([
+            {"user": user_query},
+            {"bot": bot_response},
+        ])
+
         st.rerun()
-
-
-
-
 
     # ========================================================
     # SEARCH CHAT HISTORY
     # ========================================================
 
     search_term = st.sidebar.text_input(
-        "🔍 Search Chat History"
+        "🔎 Search Chat History"
     )
 
-
-    if search_term and "chat_history" in st.session_state:
+    if search_term:
 
         for i, chat in enumerate(
             st.session_state.chat_history
         ):
 
             if (
-                search_term.lower()
-                in chat["query"].lower()
-                or
-                search_term.lower()
-                in chat["answer"].lower()
+                search_term.lower() in chat["query"].lower()
+                or search_term.lower() in chat["answer"].lower()
             ):
 
+                safe_query = html.escape(
+                    str(chat["query"]),
+                    quote=True,
+                )
+
                 st.sidebar.markdown(
-                    f"**Q{i + 1}: {chat['query']}**"
+                    f"**Q{i + 1}: {safe_query}**"
                 )
 
-                st.sidebar.write(
-                    chat["answer"]
+                # Display answer as plain text.
+                st.sidebar.text(
+                    str(chat["answer"])
                 )
-
 
     # ========================================================
     # EXPORT CHAT
     # ========================================================
 
-    if st.sidebar.button("📤 Export Chat"):
+    if st.sidebar.button("📑 Export Chat"):
 
         exported_text = export_chat()
 
-        st.sidebar.download_button(
-            "Download Chat",
-            exported_text,
-            "chat_history.txt",
-            mime="text/plain",
-        )
+        if exported_text:
+
+            st.sidebar.download_button(
+                "Download Chat",
+                exported_text,
+                "chat_history.txt",
+                mime="text/plain",
+            )
+
+        else:
+
+            st.sidebar.info(
+                "No chat history to export."
+            )
+
+    # ========================================================
+    # CLEAR CURRENT SESSION CHAT
+    # ========================================================
 
     st.divider()
 
@@ -488,8 +621,14 @@ def main():
 
         st.session_state.history = []
 
+        st.session_state.chat_history = []
+
         st.rerun()
 
+
+# ============================================================
+# APPLICATION ENTRY POINT
+# ============================================================
 
 if __name__ == "__main__":
 
