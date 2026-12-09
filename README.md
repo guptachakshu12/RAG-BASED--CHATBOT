@@ -18,6 +18,24 @@ Built with Python, Streamlit, MongoDB Atlas Vector Search, GridFS, and Sentence 
 
 
 
+## 🚀 Screenshots
+
+## 1. Application Interface
+<img width="1917" height="921" alt="Screenshot 2026-12-09 131703" src="https://github.com/user-attachments/assets/533f9451-5cc0-4e4c-9872-8ea09125213a" />
+
+## 2. MongoDB Interface
+<img width="1917" height="926" alt="Screenshot 2026-12-09 131636" src="https://github.com/user-attachments/assets/9d762e07-dbe6-4131-80ad-367449bf1598" />
+
+## 3. Document files
+<img width="1238" height="537" alt="Screenshot 2026-12-09 131553" src="https://github.com/user-attachments/assets/83716a78-6a54-42a2-a9e2-92710612a4f1" />
+
+## 4.Chat History
+<img width="1917" height="916" alt="Screenshot 2026-12-09 131314" src="https://github.com/user-attachments/assets/adef9800-a4e4-40a1-beaa-b29c1693307c" />
+
+## 5.Chunks Returned Example
+<img width="1517" height="883" alt="Screenshot 2026-12-09 133032" src="https://github.com/user-attachments/assets/a577fcb9-fec5-4662-8578-a7a13d69b541" />
+
+
 ## 🛠️ Tech Stack
 
 | Component | Technology |
