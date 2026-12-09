@@ -17,7 +17,6 @@ Built with Python, Streamlit, MongoDB Atlas Vector Search, GridFS, and Sentence 
 - 🔐 **Environment-Based Configuration:** Keep API keys and database credentials outside the source code.
 
 
-
 ## 🚀 Screenshots
 
 ## 1. Application Interface
