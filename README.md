@@ -16,6 +16,8 @@ Built with Python, Streamlit, MongoDB Atlas Vector Search, GridFS, and Sentence 
 - 🗂️ **Document Management:** View and remove uploaded documents.
 - 🔐 **Environment-Based Configuration:** Keep API keys and database credentials outside the source code.
 
+
+
 ## 🛠️ Tech Stack
 
 | Component | Technology |
