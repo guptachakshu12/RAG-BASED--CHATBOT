@@ -1,104 +1,250 @@
 # 🧠 RAG-Based Document QA Chatbot
 
-A production-style AI application that allows users to upload documents and ask natural language questions using **Retrieval-Augmented Generation (RAG)** to deliver accurate, context-aware answers.
+A Retrieval-Augmented Generation (RAG) application that allows users to upload documents and ask questions using natural language. The application retrieves relevant document content using semantic vector search and generates context-aware answers using Google Gemini.
 
-> Built to demonstrate real-world RAG pipelines used in AI-powered document search and knowledge systems.
+Built with Python, Streamlit, MongoDB Atlas Vector Search, GridFS, and Sentence Transformers.
 
----
+## 🚀 Features
 
-## 🚀 Problem Statement
-Large Language Models (LLMs) cannot reliably answer questions from **private or long documents** and often hallucinate.  
-This project solves that by retrieving only the **most relevant document context** before generating answers.
+- 📄 **Multi-format Document Upload:** Upload PDF, DOCX, TXT, and XLSX documents.
+- 🔍 **Semantic Search:** Retrieve relevant document chunks using vector embeddings.
+- 🧠 **Retrieval-Augmented Generation:** Generate answers grounded in retrieved document context.
+- 🤖 **Google Gemini Integration:** Use Gemini for context-aware answer generation.
+- 🗄️ **MongoDB Atlas Integration:** Store document chunks and metadata in MongoDB.
+- 📦 **GridFS Storage:** Store original uploaded documents.
+- 💬 **Chat History:** Persist and retrieve previous conversations.
+- 🗂️ **Document Management:** View and remove uploaded documents.
+- 🔐 **Environment-Based Configuration:** Keep API keys and database credentials outside the source code.
 
----
+## 🛠️ Tech Stack
 
-## ✨ Key Features
-- 📄 Upload and process multiple documents (PDF, DOCX, TXT)
-- 🔍 Semantic search using vector embeddings
-- 🧠 FAISS-based vector indexing for fast retrieval
-- 🤖 Context-aware responses using LLMs
-- 🖥 Interactive Streamlit user interface
-- 🔐 Secure API key handling with environment variables
+| Component | Technology |
+|---|---|
+| Programming Language | Python |
+| Frontend | Streamlit |
+| LLM | Google Gemini API |
+| Embedding Model | Sentence Transformers (`all-MiniLM-L6-v2`) |
+| Vector Database | MongoDB Atlas Vector Search |
+| Document Storage | MongoDB GridFS |
+| Database | MongoDB Atlas |
+| Document Parsing | PyPDF / PDFPlumber, python-docx, Pandas |
+| Environment Configuration | python-dotenv |
 
----
+## 🏗️ System Architecture
 
-## 🛠 Tech Stack
-- **Language:** Python  
-- **Frontend:** Streamlit  
-- **Backend:** FastAPI  
-- **LLM:** OpenAI API  
-- **Vector Database:** FAISS  
-- **Embeddings:** OpenAI Embeddings  
-- **Document Parsing:** PyPDF, LangChain  
+```text
+             DOCUMENT UPLOAD
+                    |
+                    v
+            DOCUMENT PARSING
+                    |
+                    v
+              TEXT CHUNKING
+                    |
+                    v
+           EMBEDDING GENERATION
+          (Sentence Transformers)
+                    |
+                    v
+          MONGODB ATLAS STORAGE
+                    |
+              +-----+------+
+              |            |
+              v            v
+        Document Chunks   Original Files
+              |            |
+              v            v
+        Vector Search      GridFS
+              |
+              v
+          USER QUESTION
+              |
+              v
+       QUERY EMBEDDING
+              |
+              v
+       ATLAS VECTOR SEARCH
+              |
+              v
+       RELEVANT CHUNKS
+              |
+              v
+       GOOGLE GEMINI API
+              |
+              v
+       CONTEXT-AWARE ANSWER
+              |
+              v
+          STREAMLIT UI
+```
 
----
+## 📂 Project Structure
 
-## 🧩 System Architecture
-Document Upload
-↓
-Text Chunking
-↓
-Embedding Generation
-↓
-FAISS Vector Store
-↓
-User Query
-↓
-Relevant Context Retrieval
-↓
-LLM Answer Generation
+```text
+RAG-Based-Document-QA-ChatBot/
+│
+├── app.py                  # Main Streamlit application
+├── load_documents.py       # Document parsing, chunking,
+│                           # embeddings and vector retrieval
+├── gemini.py               # Gemini API integration
+├── chat_history.py         # Chat history management
+├── document_manager.py     # Uploaded document management
+├── utils.py                # Environment and utility functions
+├── requirements.txt        # Python dependencies
+├── .env.example            # Environment variable template
+├── .gitignore              # Ignored files and secrets
+└── README.md               # Project documentation
+```
 
+## ⚙️ Installation and Setup
 
+### 1. Clone the Repository
 
+```bash
+git clone https://github.com/guptachakshu12/RAG-BASED--CHATBOT.git
 
-⚙️ How to Run Locally
-1️⃣ Clone the repository
-git clone https://github.com/guptachakshu12/RAG-Based-Document-QA-ChatBot
-cd RAG-Based-Document-QA-ChatBot
+cd RAG-BASED--CHATBOT
+```
 
-2️⃣ Install dependencies
+### 2. Create a Virtual Environment
+
+```bash
+python -m venv .venv
+```
+
+Activate the environment:
+
+**Windows:**
+
+```bash
+.venv\Scripts\activate
+```
+
+**Linux / macOS:**
+
+```bash
+source .venv/bin/activate
+```
+
+### 3. Install Dependencies
+
+```bash
 pip install -r requirements.txt
+```
 
-3️⃣ Set environment variables
+### 4. Configure Environment Variables
 
-Create a .env file in the root directory:
+Create a `.env` file in the project root directory.
 
-OPENAI_API_KEY=your_api_key_here
+You can use `.env.example` as a template:
 
-4️⃣ Run the application
-streamlit run streamlit_app.py
+```bash
+MONGODB_DATABASE=your_database_name
+MONGODB_URI=your_mongodb_connection_string
+GEMINI_API_KEY=your_gemini_api_key
+```
 
-📌 Use Cases
+Replace the placeholder values with your own credentials.
 
-📑 Legal document analysis
+**Important:** Never upload your actual `.env` file or expose API keys and database credentials on GitHub.
 
-🏥 Medical report question answering
+### 5. Configure MongoDB Atlas
 
-📚 Academic research papers
+1. Create a MongoDB Atlas cluster.
+2. Configure database access credentials.
+3. Allow your application's IP address in Network Access.
+4. Create the database specified by `MONGODB_DATABASE`.
+5. Configure an Atlas Vector Search index on the document chunks collection.
 
-🏢 Internal company knowledge bases
+The vector search index must match the embedding dimensions and field names used in the application.
 
-🔮 Future Improvements
+**Note:** The MongoDB database, collection names, GridFS bucket, and vector index configuration must match the application's implementation.
 
-User authentication & role-based access
+### 6. Configure Google Gemini
 
-Persistent vector storage (Pinecone / ChromaDB)
+1. Obtain a Gemini API key from Google AI Studio.
+2. Add the key to your `.env` file as `GEMINI_API_KEY`.
+3. Ensure the configured Gemini model is available to your API key.
 
-Chat history & conversation memory
+### 7. Run the Application
 
-Cloud deployment with scalable backend
+```bash
+streamlit run app.py
+```
 
-Multi-document comparison support
+The application will open in your browser, typically at:
 
-👨‍💻 Author
+```text
+http://localhost:8501
+```
 
-Chakshu Gupta
-B.Tech Artificial Intelligence & Machine Learning
-Aspiring Software Engineer | Full-Stack & AI Developer
+## 🔄 How It Works
 
-🔗 LinkedIn: https://linkedin.com/in/chakshugupta1
+### Document Ingestion
 
-📫 Email: chakshugupta05@gmail.com
+1. Users upload supported documents through the Streamlit interface.
+2. The application extracts text from uploaded files.
+3. Extracted content is divided into smaller chunks.
+4. Sentence Transformers generates vector embeddings for each chunk.
+5. Document chunks, embeddings, and associated metadata are stored in MongoDB Atlas.
+6. Original uploaded documents are stored using MongoDB GridFS.
 
+### Question Answering
 
+1. Users submit a natural language question.
+2. The question is converted into an embedding.
+3. MongoDB Atlas Vector Search retrieves semantically relevant document chunks.
+4. Retrieved context is passed to Google Gemini.
+5. Gemini generates a context-aware response based on the retrieved information.
+6. The conversation is saved in MongoDB for chat history.
+
+### Document Management
+
+- View uploaded documents.
+- Remove uploaded documents.
+- Delete associated document chunks and original files from storage.
+
+## 📄 Supported Document Formats
+
+| Format | Extension |
+|---|---|
+| PDF | `.pdf` |
+| Microsoft Word | `.docx` |
+| Text | `.txt` |
+| Microsoft Excel | `.xlsx` |
+
+## 🔐 Security
+
+- API keys and database credentials are managed through environment variables.
+- Actual `.env` files are excluded from version control.
+- `.env.example` provides a safe configuration template.
+- MongoDB access should be configured with appropriate database permissions and network restrictions.
+
+## 💡 Use Cases
+
+- 📚 Academic research and document analysis.
+- 📑 Searching information in business documents.
+- 🏢 Internal company knowledge management.
+- 📋 Question answering over uploaded reports.
+- 📖 Searching and understanding large document collections.
+
+## 🔮 Future Improvements
+
+- Display retrieved source chunks and document references in the UI.
+- Improve chunking strategies and retrieval quality.
+- Add user authentication and role-based access.
+- Support additional document formats.
+- Add document-level filtering and advanced search.
+- Improve response evaluation and retrieval accuracy.
+
+## 👨‍💻 Author
+
+**Chakshu Gupta**
+
+B.Tech – Artificial Intelligence and Machine Learning
+
+Software Developer | AI & Full-Stack Developer
+
+- GitHub: https://github.com/guptachakshu12
+- LinkedIn: https://linkedin.com/in/guptachakshu1
 
